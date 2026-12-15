@@ -60,13 +60,18 @@ public class UserAuthService {
         if (username == null || password == null || !enabled()) {
             return Optional.empty();
         }
-        String expected = users.get(username.trim());
+        String name = username.trim();
+        // 保留名：共享口令模式的归属命名空间。占用它等于能读到所有匿名项目。
+        if (com.codecanvas.project.Project.ANONYMOUS_OWNER.equalsIgnoreCase(name)) {
+            return Optional.empty();
+        }
+        String expected = users.get(name);
         if (expected == null || !expected.equals(password.trim())) {
             return Optional.empty();
         }
         purgeExpired();
         String token = newToken();
-        sessions.put(token, new Session(username.trim(), Instant.now().plusSeconds(SESSION_HOURS * 3600L)));
+        sessions.put(token, new Session(name, Instant.now().plusSeconds(SESSION_HOURS * 3600L)));
         return Optional.of(token);
     }
 

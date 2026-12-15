@@ -19,6 +19,11 @@ STANDALONE_CONF=/etc/nginx/conf.d/codecanvas.conf
 HTPASSWD=/etc/nginx/.codecanvas_htpasswd
 AUTH_USER="${AUTH_USER:-codecanvas}"
 AUTH_PASS="${AUTH_PASS:-}"
+# 访问口令由 deploy.sh 通过 stdin 传入——不写进命令行（远端 ps / 审计日志里都看不到）。
+# 直接在服务器上手工执行本脚本时 stdin 是终端，这里不读，避免卡住。
+if [ -z "$AUTH_PASS" ] && [ ! -t 0 ]; then
+  IFS= read -r AUTH_PASS || true
+fi
 # 限流：默认每个 IP 每分钟 10 次、突发 6 次。
 # 一次真实生成要 15~20 秒，正常使用根本到不了这个量；它的作用是挡爬虫和恶意刷额度。
 # 设为 off 可关闭：RATE_LIMIT=off ./deploy.sh
@@ -166,10 +171,10 @@ EOF
 systemctl daemon-reload
 systemctl enable codecanvas >/dev/null 2>&1 || true
 
-# ---------------------------------------------------------------- 4. 访问口令（可选）
+# ---------------------------------------------------------------- 4. 访问口令（默认开启）
 #
-# 默认不加口令：直接可访问，方便演示与分享。
-# 需要时用 ENABLE_AUTH=1 部署即可开启（nginx basic auth）。
+# deploy.sh 默认 ENABLE_AUTH=1：线上地址一旦公开，没有口令就等于把生成接口开放给任何人，
+# 模型额度会被刷光。只有显式 ENABLE_AUTH=0（内网调试）才不加口令。
 
 AUTH_BLOCK=""
 if [ -n "$AUTH_PASS" ]; then
@@ -265,9 +270,11 @@ location $WEB_PREFIX/a/ {
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
 
-    # 给生成的应用套一层内容安全策略：
+    # 给生成的应用套一层内容安全策略（纵深防御）：
     # connect-src 'none' 挡掉它的 fetch/XHR，防止"某个恶意应用把平台当成免费令牌池"
     # 去刷生成接口；default-src 限制为本地与内联，与提示词里"不引用任何外部资源"的约束一致。
+    # 注意：应用自身（DeployController）现在也会下发一份 CSP，不依赖 nginx——
+    # 两者同时存在时浏览器按"交集"执行，nginx 这份更严格，保留它作为第二道闸。
     add_header Content-Security-Policy "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'none';" always;
     add_header X-Content-Type-Options "nosniff" always;
 }

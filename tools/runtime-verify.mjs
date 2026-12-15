@@ -12,6 +12,12 @@
 //
 // 失败软降级：任何环境级问题（浏览器起不来 / 依赖缺失 / 过程异常）都回一张 skipped 报告，
 // 退出码仍为 0，让调用方（Java 侧）把它当作"本次不阻断"而非崩溃。
+//
+// 网络隔离（SSRF 防护）：验证器跑在服务器上，页面内容由模型生成——不加限制时，
+// 生成页里的 fetch/XHR/img 可以在服务端任意发请求（打内网、打平台自身的 127.0.0.1 接口、
+// 把内网响应内容带回来）。因此这里用 context.route 把**除 data:/blob:/about: 之外的所有
+// 请求一律 abort**：验证只需要"页面自身能跑起来"，不需要任何网络。
+// 提示词本来就要求生成物不引用外部资源；被拦掉的请求不算页面缺陷。
 
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -60,6 +66,19 @@ async function main() {
 
   try {
     const context = await browser.newContext();
+
+    // SSRF 防护：只放行页面自身需要的本地资源（data:/blob:/about:），
+    // 其余一律 abort——生成页不得在服务端发起任何网络请求。
+    const blocked = [];
+    await context.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('about:')) {
+        return route.continue();
+      }
+      blocked.push(url);
+      return route.abort('blockedbyclient');
+    });
+
     const page = await context.newPage();
 
     page.on('pageerror', (err) => {
@@ -73,9 +92,15 @@ async function main() {
     });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
+        const text = String(msg.text());
+        // 被我们自己的路由策略拦掉的资源不是页面缺陷，不计入问题清单
+        // （否则每次验证都会因为"引用了外部资源"误报，触发无意义的自检修复）。
+        if (text.includes('ERR_BLOCKED_BY_CLIENT')) {
+          return;
+        }
         issues.push({
           type: 'CONSOLE_ERROR',
-          message: String(msg.text()),
+          message: text,
           source: 'index.html',
           line: 0,
           stack: null,

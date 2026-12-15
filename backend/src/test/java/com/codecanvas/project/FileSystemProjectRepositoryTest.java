@@ -93,6 +93,31 @@ class FileSystemProjectRepositoryTest {
     }
 
     @Test
+    @DisplayName("旧项目 JSON（没有 ownerId 字段）必须能正常读入，并在启动时回填归属")
+    void legacyProjectWithoutOwnerIsBackfilled() throws IOException {
+        Path dir = tempDir.resolve("projects");
+        Files.createDirectories(dir);
+        // 升级前写下的历史文件：没有 ownerId 这个字段
+        String legacy = """
+                {"id":"p_legacy","name":"老项目","prompt":"需求","prd":"",
+                 "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+                 "files":[],"versions":[],"currentVersionId":null,
+                 "deployKey":null,"deployedAt":null}
+                """;
+        Files.writeString(dir.resolve("p_legacy.json"), legacy, java.nio.charset.StandardCharsets.UTF_8);
+
+        FileSystemProjectRepository repo = newRepo();
+        repo.loadAll();
+
+        Project restored = repo.findById("p_legacy").orElseThrow();
+        assertNotNull(restored, "没有 ownerId 的历史项目不能被静默丢掉");
+        assertEquals("老项目", restored.name());
+        assertEquals(Project.ANONYMOUS_OWNER, restored.ownerId(), "历史项目应回填到默认归属");
+        assertTrue(Files.readString(dir.resolve("p_legacy.json")).contains("ownerId"),
+                "回填结果应落盘（幂等，重启后不再重复回填）");
+    }
+
+    @Test
     @DisplayName("工作区路径校验：拒绝空/绝对/目录穿越/反斜杠，放行正常相对路径")
     void workspacePathValidation() {
         assertNull(AgentWorkspaceBridge.check("index.html"));

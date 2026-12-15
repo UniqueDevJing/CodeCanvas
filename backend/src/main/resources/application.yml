@@ -32,6 +32,15 @@ spring:
         instructions: CodeCanvas 确定性工具集：HTML 质检与工具契约发现。全部不依赖大模型，可重复调用。
 
 codecanvas:
+  auth:
+    # 登录限速（防口令爆破）：只统计失败次数，成功登录即清零。≤0 表示关闭（仅本地调试）。
+    login-max-attempts: ${CODECANVAS_LOGIN_MAX_ATTEMPTS:5}
+    login-max-attempts-per-ip: ${CODECANVAS_LOGIN_MAX_ATTEMPTS_PER_IP:20}
+    login-window-seconds: ${CODECANVAS_LOGIN_WINDOW_SECONDS:60}
+    # 存量（升级前写下的、没有 ownerId 的）项目的回填归属者。
+    # 默认 anonymous = 共享口令命名空间：历史项目不会被悄悄划给某个登录账号。
+    # 要交给某个真实账号时显式配置，回填在启动时执行一次并落盘（幂等）。
+    legacy-owner: ${CODECANVAS_AUTH_LEGACY_OWNER:anonymous}
   sandbox:
     docker:
       # 容器沙箱启用策略（默认关闭）。守护进程连通性仍会真实探测并如实展示，
