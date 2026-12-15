@@ -1,11 +1,40 @@
+<div align="center">
+
 # CodeCanvas · 一句话生成应用平台（自检修复闭环）
 
-![CI](https://github.com/UniqueDevJing/CodeCanvas/actions/workflows/ci.yml/badge.svg) ![tests](https://img.shields.io/badge/tests-green-brightgreen) ![license](https://img.shields.io/badge/license-MIT-blue)
+**用一句自然语言描述需求，AI 自动完成需求澄清 → 任务规划 → 代码生成 → 质量校验 → 自检修复，结果在沙箱里实时预览，可对话迭代、随时回滚，并一键发布成公开链接给别人用。**
 
+[![CI](https://github.com/UniqueDevJing/CodeCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/UniqueDevJing/CodeCanvas/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-286%20backend%20%C2%B7%2022%20frontend%20%C2%B7%2028%20gateway-brightgreen)](#项目状态)
+[![Java](https://img.shields.io/badge/Java-17%20%2F%2021-orange)](https://www.java.com)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.16-brightgreen)](https://spring.io/projects/spring-boot)
+[![React](https://img.shields.io/badge/React-18.3-61DAFB)](https://react.dev)
+[![Vite](https://img.shields.io/badge/Vite-5.4-646CFF)](https://vite.dev)
+[![LangChain4j](https://img.shields.io/badge/LangChain4j-Agent%20Orchestration-4D6BFE)](https://langchain4j.dev)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+<img src="docs/assets/pipeline.svg" alt="CodeCanvas 五阶段状态机与自检修复闭环：一句话需求经 CLARIFY、PLAN、GENERATE、VALIDATE，不通过进入 HEAL 循环，通过后交付预览与发布链接" width="1000">
+
+*One-sentence app generator with a self-healing loop — describe it, watch it build, ship it as a public link.*
+
+**线上体验**：自行部署后访问 `http://<服务器地址>/canvas/`（默认带访问口令，每 IP 限流 10 次/分钟）。仓库里不再写死任何生产实例地址。
+
+</div>
+
+## 项目状态
+
+| 维度 | 当前状态 | 证据 / 入口 |
+|---|:---:|---|
+| 后端测试（Java 17 编译 / JDK 21 运行） | **286 用例通过，1 个按环境跳过** | `cd backend && mvn test`（含 100 案例离线评测） |
+| 前端测试 | **22 项通过** | `cd frontend && npm test`（vitest：reducer / SSE / useAgentStream） |
+| 视觉能力网关测试 | **28 项通过** | `cd visual-gateway && pytest -q` |
+| E2E（Playwright） | 生成 → 取消 → 回滚 → 发布 | CI `e2e` job（离线 MOCK 引擎全链路） |
+| 离线评测基线 | 100 / 100 通过 | `CodeCanvasEvalHarnessTest`，报告落盘 `evals/reports/` |
+| CI 门禁（6 个 job） | Backend · Visual gateway · Frontend · E2E · 依赖审计（CVSS≥7 失败）· jar 体积护栏（≤80MB） | [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| 鉴权与归属 | 会话登录（`X-Session-Token`）+ 共享口令 fail-closed；项目与运行轨迹均按归属隔离 | `SessionAuthInterceptorTest` · `ProjectOwnershipIntegrationTest` · `TraceOwnershipIntegrationTest` |
+| 沙箱 | iframe `sandbox="allow-scripts"`（opaque origin）；容器沙箱未实现 | 见[已知边界](#已知边界) |
 
 ## 架构速览
-
-> 一句话生成可运行的前端应用（含配图），并自检自愈到可交付
 
 ```mermaid
 flowchart LR
@@ -18,6 +47,50 @@ flowchart LR
     V -->|通过| D["交付：预览 / 部署分享链接"]
     G -.可选.-> I["视觉能力网关<br/>生成配图（带预算与降级）"]
     I -.-> G
+```
+
+任务生命周期（状态机）：
+
+```mermaid
+stateDiagram-v2
+    [*] --> RUNNING: 创建运行 / 落盘快照
+    RUNNING --> COMPLETED: 校验通过并交付
+    RUNNING --> FAILED: 异常 / 重试耗尽
+    RUNNING --> CANCELLED: 用户取消（退还配额）
+    RUNNING --> TERMINATED: 服务重启后遗留 RUNNING 改判
+    COMPLETED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
+    TERMINATED --> [*]
+```
+
+一次生成（含自检修复）的 SSE 时序：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as 前端 (React)
+    participant API as POST /api/chat/stream
+    participant O as AgentOrchestrator
+    participant L as LlmGateway (分级路由 + 预算)
+    participant V as QualityGate (静态 / 运行时)
+    participant T as RunTraceStore
+
+    W->>API: message + projectId(+strategy=react?)
+    API->>API: 鉴权 · 项目归属校验 · 配额
+    API-->>W: event: session
+    API->>O: 启动阶段编排
+    O->>L: CLARIFY / PLAN / GENERATE（流式 delta）
+    L-->>W: event: stage / delta / tool / tokens
+    O->>V: VALIDATE（HTML 校验 + 无头浏览器真跑）
+    alt 校验不通过且轮次未耗尽
+        V-->>O: 问题列表
+        O->>L: HEAL 定点修复
+        L-->>W: event: heal
+        O->>V: 复检（最多 3 轮，受预算约束）
+    end
+    O->>T: 录制轨迹事件（阶段 / 工具 / token / 延迟）
+    O-->>W: event: result + done
 ```
 
 ### 3 分钟跑起来
@@ -53,23 +126,10 @@ npm ci && $env:VITE_API_KEY="dev-local-key"; npm run dev   # http://127.0.0.1:51
 
 ---
 
-> **用一句自然语言描述需求，AI 自动完成需求澄清 → 任务规划 → 代码生成 → 质量校验 → 自检修复，结果在沙箱里实时预览，可对话迭代、随时回滚，并一键发布成公开链接给别人用。**
->
-> *One-sentence app generator with a self-healing loop — describe it, watch it build, ship it as a public link.*
-
-[![Java](https://img.shields.io/badge/Java-17%20%2F%2021-orange)](https://www.java.com)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-brightgreen)](https://spring.io/projects/spring-boot)
-[![React](https://img.shields.io/badge/React-18-61DAFB)](https://react.dev)
-[![LangChain4j](https://img.shields.io/badge/LangChain4j-Agent%20Orchestration-4D6BFE)](https://langchain4j.dev)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-
-**🚀 线上体验**：自行部署后访问 `http://<服务器地址>/canvas/`（默认带访问口令，每 IP 限流 10 次/分钟）。
-仓库里不再写死任何生产实例地址。
-
----
-
 ## 目录
 
+- [项目状态](#项目状态)
+- [架构速览](#架构速览)
 - [为什么值得看](#为什么值得看)
 - [核心能力一览](#核心能力一览)
 - [发布与分享](#发布与分享)
@@ -125,7 +185,7 @@ CodeCanvas 用一套确定性校验 + 自检修复闭环把这个问题兜住，
 | 运行时验证门禁 | 浏览器实跑结论三态：VERIFIED / NOT_VERIFIED / SKIPPED，写入质检报告 | 未验证**不伪装成通过**——报告如实展示"运行时验证未执行"及原因 |
 | 任务生命周期持久化 | 运行即落 RUNNING 快照，取消/失败显式终态；服务重启将遗留 RUNNING 改判 TERMINATED | 重启后**不留虚假成功**；取消退还用户配额 |
 | 用户鉴权与额度 | 会话登录（X-Session-Token）优先 + 共享口令兼容，fail-closed；每用户每日次数 + 成本双上限；登录限速 | 共享口令不再是唯一保护；成本按毫元整数累计防浮点漂移 |
-| 项目归属隔离 | 每个项目记录 `ownerId`，列表/读取/改名/回滚/发布/迭代统一走 `checkProjectAccess` | 用户 A 访问用户 B 的项目返回 403（`ProjectOwnershipIntegrationTest`）；存量项目启动时回填归属 |
+| 项目归属隔离 | 每个项目记录 `ownerId`，列表/读取/改名/回滚/发布/迭代统一走 `checkProjectAccess`；运行轨迹（`/api/traces*`）同样按归属过滤 | 用户 A 访问用户 B 的项目返回 403（`ProjectOwnershipIntegrationTest`）；轨迹越权 403（`TraceOwnershipIntegrationTest`）；存量项目启动时回填归属 |
 | 前端自动化回归 | vitest3 + RTL：conversationReducer 13 项 / SSE 解析 6 项（含中文多字节切分）/ useAgentStream 3 项；Playwright E2E 骨架显式启用 | 22 项前端测试全绿；取消、回滚、发布、切项目均有回归 |
 | 离线评测基线 | 100 个版本化生成/修改案例，0 模型调用一条命令复现 | 基线 100/100 通过；重构门禁通过率降幅 ≤2pp |
 | 高并发模型调用 | 虚拟线程线程池（JDK 21 自动切换，反射探测） | 对照实验：同批任务虚拟线程快 **18.5 倍** |
@@ -648,6 +708,7 @@ curl -s "http://<host>/canvas/api/traces/diff?from=r1&to=r2"
 - `GET /api/traces` / `GET /api/traces/{runId}` — 执行轨迹列表 / 单次运行完整事件（C3 时间旅行）
 - `GET /api/traces/diff?from=&to=` — 两次运行的汇总指标与分阶段耗时 diff
 - `GET /api/traces/stats` — 可回放运行数（验收指标）
+- 以上 `/api/traces*` 端点同样按运行归属过滤：列表只含自己的运行，`get` / `diff` 访问他人运行返回 403，不存在返回 404（`TraceOwnershipIntegrationTest`）
 
 ---
 
@@ -706,7 +767,7 @@ frontend/src/
 ## 测试
 
 ```bash
-cd backend && mvn test          # 282 用例（含 100 案例离线评测），1 个按环境跳过
+cd backend && mvn test          # 286 用例（含 100 案例离线评测），1 个按环境跳过
 cd frontend && npm test         # vitest：22 项回归（reducer / SSE / useAgentStream）
 cd frontend && npm run test:e2e # Playwright（需 CODECANVAS_E2E=1 显式启用）
 ```
@@ -719,6 +780,7 @@ cd frontend && npm run test:e2e # Playwright（需 CODECANVAS_E2E=1 显式启用
 | `ModelRouterTest` | 首轮生成走旗舰、局部微调走轻量、常规增改走标准；降级链收敛不循环 |
 | `AgentOrchestrationTest` | 生成坏代码时自检闭环自动修复并恢复；沙箱拒存储时自动降级；跨轮版本累积；重建意图识别 |
 | `ProjectOwnershipIntegrationTest` | 用户 A 读不到/改不了用户 B 的项目（403）、列表只含自己的、越权生成被拒、发布页带 CSP/nosniff/no-referrer |
+| `TraceOwnershipIntegrationTest` | 运行轨迹按归属隔离：Bob 读 Alice 的运行返回 403、列表中不出现他人运行、diff 越权 403、未知 runId 返回 404 |
 | `FileSystemProjectRepositoryTest` | 原子写无 `.tmp` 残留、重启可恢复、**没有 ownerId 的历史 JSON 能读入并回填归属** |
 | `LoginRateLimiterTest` | 登录失败超阈值被拒、成功清零、IP 维度挡用户名遍历 |
 | `DependencyPolicyTest` | 依赖白名单：正常 semver 放行，`file:`/`git:`/http 直链/本地路径等逃逸向量全部拒绝 |
@@ -780,8 +842,6 @@ $JAVA_HOME/bin/java backend/tools/VirtualThreadBench.java 400 60   # 400 个任�
 - **发布页与平台同源**，只靠 CSP 纵深防御；真正的隔离需要独立域名承载（见「发布与分享」）
 - 运行时验证依赖无头浏览器环境，未安装时如实报告 SKIPPED 并给出原因（不伪装通过）；
   验证期间已拦截全部网络请求（只放行 `data:`/`blob:`/`about:`），生成页无法借验证器发 SSRF
-- 运行时验证**不校验归属**：`GET /api/traces*` 按 runId 暴露运行轨迹（含用户需求原文），
-  尚未按项目归属过滤——多用户部署前应补上（本次未做，属已知缺口）
 - 数据存在本地 `codecanvas-data/`；用户身份与配额已在应用层落地（C7），但会话与
   任务存储仍是单机文件，多实例部署需要外置存储
 - 存量（升级前）项目在启动时统一回填归属到 `anonymous`（共享口令命名空间），
