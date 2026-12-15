@@ -1,4 +1,5 @@
 import { apiGet } from './client';
+import { demoFetchTrace, demoFetchTraceDiff, demoFetchTraces, withDemoFallback } from './demo';
 
 /** 执行轨迹（C3 时间旅行）：与后端 RunTraceSummary / RunTrace / RunDiff 对应 */
 
@@ -58,13 +59,16 @@ export interface RunDiff {
 }
 
 export function fetchTraces(limit = 50): Promise<RunTraceSummary[]> {
-  return apiGet(`/traces?limit=${limit}`);
+  return withDemoFallback(() => apiGet(`/traces?limit=${limit}`), demoFetchTraces);
 }
 
 export function fetchTrace(runId: string): Promise<RunTrace> {
-  return apiGet(`/traces/${runId}`);
+  return withDemoFallback(() => apiGet(`/traces/${runId}`), () => demoFetchTrace(runId));
 }
 
 export function fetchTraceDiff(from: string, to: string): Promise<RunDiff> {
-  return apiGet(`/traces/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+  return withDemoFallback(
+    () => apiGet(`/traces/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    demoFetchTraceDiff,
+  );
 }

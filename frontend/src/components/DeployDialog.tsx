@@ -7,6 +7,8 @@ interface DeployDialogProps {
   url: string;
   /** 是不是第一次发布（影响文案：首次说"发布成功"，之后说"已发布"） */
   firstTime: boolean;
+  /** 演示模式：本地模拟发布，链接不对外提供服务，必须明示 */
+  demo?: boolean;
   onClose: () => void;
 }
 
@@ -16,7 +18,7 @@ interface DeployDialogProps {
  * 只做一件事：把公开链接清楚地给到用户，并能一键复制。
  * 参考同类产品的做法——生成之后的下一步就是"拿给别人看"。
  */
-export function DeployDialog({ open, url, firstTime, onClose }: DeployDialogProps) {
+export function DeployDialog({ open, url, firstTime, demo, onClose }: DeployDialogProps) {
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -61,9 +63,15 @@ export function DeployDialog({ open, url, firstTime, onClose }: DeployDialogProp
             <CheckIcon size={14} />
           </span>
           <div>
-            <h2 className="deploy-title">{firstTime ? '发布成功' : '已发布'}</h2>
+            <h2 className="deploy-title">
+              {demo ? '演示发布（本地模拟）' : firstTime ? '发布成功' : '已发布'}
+            </h2>
             <p className="deploy-sub">
-              把这个链接发给任何人，对方打开就能直接用，<strong>不需要登录</strong>。
+              {demo ? (
+                <>演示模式未连接后端，这个链接只指向演示页本身，<strong>不会真的对外发布</strong>。</>
+              ) : (
+                <>把这个链接发给任何人，对方打开就能直接用，<strong>不需要登录</strong>。</>
+              )}
             </p>
           </div>
         </div>
@@ -80,7 +88,11 @@ export function DeployDialog({ open, url, firstTime, onClose }: DeployDialogProp
             <ExternalIcon size={15} />
             打开看看
           </a>
-          <span className="deploy-hint">继续修改并重新发布时，链接不变，内容会自动更新。</span>
+          <span className="deploy-hint">
+            {demo
+              ? '自托管后端后发布，链接才会真实对外可用。'
+              : '继续修改并重新发布时，链接不变，内容会自动更新。'}
+          </span>
         </div>
       </div>
     </div>

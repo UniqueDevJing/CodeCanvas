@@ -103,9 +103,18 @@ jobs:
 
       # 离线引擎模式：不配模型 Key，后端自动降级为 MOCK 引擎
       # （/api/config 返回 llmMode=MOCK，界面明示），E2E 全链路仍然真实可跑。
+      # run 49495921459 的 E2E job 死在这一步：同 SHA 前一 run 全绿、
+      # 同 run 其余 Maven job 全绿，属 Maven Central 下载瞬时失败。
+      # 与 dependency-scan 一致做有限重试，真实编译错误重试后仍会失败。
       - name: Package backend
         working-directory: backend
-        run: mvn -B -q package -DskipTests
+        run: |
+          for i in 1 2 3; do
+            mvn -B -q package -DskipTests && exit 0
+            echo "attempt $i failed, retrying in 20s..."
+            sleep 20
+          done
+          exit 1
 
       - name: Start backend
         run: |
@@ -137,13 +146,17 @@ jobs:
           CODECANVAS_API_KEY: e2e-ci-key
         run: npx playwright test
 
-      - name: Upload traces on failure
+      - name: Upload traces & server logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-traces
-          path: frontend/test-results/
+          path: |
+            frontend/test-results/
+            backend-e2e.log
+            frontend-e2e.log
           retention-days: 7
+          if-no-files-found: ignore
 
   dependency-scan:
     name: Dependencies · OSS Index audit (CVSS>=7 fails)

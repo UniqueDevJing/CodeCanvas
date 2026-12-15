@@ -1,4 +1,5 @@
-import { API_BASE } from './client';
+import { API_BASE, ApiError } from './client';
+import { activateDemoMode, demoStreamChat, isDemoMode, shouldFallbackToDemo } from './demo';
 import type { ChatStreamRequest, ParsedStreamEvent } from '../types';
 
 export const CHAT_STREAM_PATH = `${API_BASE}/chat/stream`;
@@ -19,19 +20,43 @@ export async function streamChat(
   request: ChatStreamRequest,
   handlers: StreamChatHandlers,
 ): Promise<void> {
-  const response = await fetch(CHAT_STREAM_PATH, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
-    },
-    body: JSON.stringify(request),
-    signal: handlers.signal,
-  });
+  // 演示构建（GitHub Pages）没有后端，直接走本地 mock 流，界面亮演示横幅。
+  if (isDemoMode()) {
+    await demoStreamChat(request, handlers);
+    return;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(CHAT_STREAM_PATH, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
+      },
+      body: JSON.stringify(request),
+      signal: handlers.signal,
+    });
+  } catch (error) {
+    // 仅在「后端不可达」时降级演示；用户取消（AbortError）原样透传。
+    if (!shouldFallbackToDemo(error)) throw error;
+    activateDemoMode('API 不可用，已切换到离线演示数据');
+    await demoStreamChat(request, handlers);
+    return;
+  }
 
   if (!response.ok) {
-    throw new Error(`生成请求失败：${response.status} ${response.statusText}`);
+    const error = new ApiError(
+      `生成请求失败：${response.status} ${response.statusText}`,
+      response.status,
+    );
+    // 静态托管对 POST /api/** 返回 404/405/501 —— 说明没有后端，降级演示；
+    // 401/403/429 等后端明确拒绝不降级，避免把鉴权/限流问题伪装成演示成功。
+    if (!shouldFallbackToDemo(error)) throw error;
+    activateDemoMode('API 不可用，已切换到离线演示数据');
+    await demoStreamChat(request, handlers);
+    return;
   }
   const body = response.body;
   if (!body) {

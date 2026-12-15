@@ -41,6 +41,7 @@ export function Composer({ value, onChange, onSubmit, onStop, streaming }: Compo
         <textarea
           ref={textareaRef}
           className="composer-input"
+          data-testid="composer-input"
           value={value}
           rows={1}
           placeholder="描述你想要的应用"

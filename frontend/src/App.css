@@ -73,3 +73,21 @@ body.is-col-resizing {
 body.is-col-resizing * {
   cursor: col-resize !important;
 }
+
+/* 演示模式横幅：Pages 静态演示 / API 不可用降级时常驻，明确标注本地 mock */
+.demo-banner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin: 10px clamp(14px, 2vw, 26px) 0;
+  padding: 10px 14px;
+  border: 1px solid #f59e0b;
+  border-radius: 12px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 14px;
+  line-height: 1.6;
+}
