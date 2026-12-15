@@ -5,7 +5,7 @@
 **用一句自然语言描述需求，AI 自动完成需求澄清 → 任务规划 → 代码生成 → 质量校验 → 自检修复，结果在沙箱里实时预览，可对话迭代、随时回滚，并一键发布成公开链接给别人用。**
 
 [![CI](https://github.com/UniqueDevJing/CodeCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/UniqueDevJing/CodeCanvas/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-286%20backend%20%C2%B7%2022%20frontend%20%C2%B7%2028%20gateway-brightgreen)](#项目状态)
+[![Tests](https://img.shields.io/badge/tests-286%20backend%20%C2%B7%2027%20frontend%20%C2%B7%2028%20gateway-brightgreen)](#项目状态)
 [![Java](https://img.shields.io/badge/Java-17%20%2F%2021-orange)](https://www.java.com)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.16-brightgreen)](https://spring.io/projects/spring-boot)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB)](https://react.dev)
@@ -17,7 +17,9 @@
 
 *One-sentence app generator with a self-healing loop — describe it, watch it build, ship it as a public link.*
 
-**线上体验**：自行部署后访问 `http://<服务器地址>/canvas/`（默认带访问口令，每 IP 限流 10 次/分钟）。仓库里不再写死任何生产实例地址。
+**在线演示（GitHub Pages）**：<https://uniquedevjing.github.io/CodeCanvas/> —— 前端静态演示，
+界面常驻「演示模式」横幅，数据为浏览器本地 mock（未连接真实后端/模型，生成与发布均为本地模拟）。
+完整能力（真实生成、自检修复、发布分享）需按下方「部署」自托管后端后访问 `http://<服务器地址>/canvas/`。
 
 </div>
 
@@ -26,7 +28,7 @@
 | 维度 | 当前状态 | 证据 / 入口 |
 |---|:---:|---|
 | 后端测试（Java 17 编译 / JDK 21 运行） | **286 用例通过，1 个按环境跳过** | `cd backend && mvn test`（含 100 案例离线评测） |
-| 前端测试 | **22 项通过** | `cd frontend && npm test`（vitest：reducer / SSE / useAgentStream） |
+| 前端测试 | **27 项通过** | `cd frontend && npm test`（vitest：reducer / SSE / useAgentStream） |
 | 视觉能力网关测试 | **28 项通过** | `cd visual-gateway && pytest -q` |
 | E2E（Playwright） | 生成 → 取消 → 回滚 → 发布 | CI `e2e` job（离线 MOCK 引擎全链路） |
 | 离线评测基线 | 100 / 100 通过 | `CodeCanvasEvalHarnessTest`，报告落盘 `evals/reports/` |
@@ -273,6 +275,22 @@ npm run dev
 ---
 
 ## 部署
+
+### GitHub Pages 静态演示
+
+演示站：<https://uniquedevjing.github.io/CodeCanvas/>，由
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) 在 `main` 的 `frontend/**` 变更时自动构建部署
+（`CODECANVAS_BASE=/CodeCanvas/` + `VITE_DEMO_MODE=true`，产物经 `actions/deploy-pages` 发布）。
+
+Pages 只能托管静态文件、跑不了 Spring Boot 后端，因此演示站走前端演示降级数据层
+（`frontend/src/api/demo.ts`）：界面常驻「演示模式」横幅，项目/生成/用量/轨迹均为浏览器本地 mock，
+发布只产生 `#demo/` 本地链接，不冒充真实后端结果。API 不可用（网络错误或静态托管 404/405/501）时
+自托管前端也会自动降级并亮横幅；401/403/429 等后端明确拒绝不降级、原样报错。
+
+首次开启：仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**，
+之后推送到 `main` 即自动部署（也可在 Actions 页手动运行 `GitHub Pages (demo)` workflow）。
+
+### 自托管（完整功能）
 
 线上地址由部署者自行决定（仓库里不再写死任何生产 IP，也不建议把实例地址公开写在文档里——
 公开实例 + 无口令 = 任何人可调用生成接口烧模型额度）。

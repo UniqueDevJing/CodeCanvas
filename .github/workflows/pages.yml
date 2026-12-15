@@ -1,0 +1,66 @@
+name: GitHub Pages (demo)
+
+# 前端静态演示部署到 GitHub Pages：https://uniquedevjing.github.io/CodeCanvas/
+# Pages 只能托管静态文件，跑不了 Spring Boot 后端，所以构建注入
+# VITE_DEMO_MODE=true，界面常驻「演示模式」横幅，数据为浏览器本地 mock。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build frontend (Pages base + demo mode)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+
+      - name: Build static demo
+        env:
+          # Pages 项目站子路径；覆盖 .env.production 里的 nginx /canvas/ 前缀
+          CODECANVAS_BASE: /CodeCanvas/
+          # 演示降级数据层：本地 mock + 界面明示，不假装真实后端
+          VITE_DEMO_MODE: 'true'
+          # 显式清空，避免 .env.production 的访问口令被打进公开的 Pages 产物
+          VITE_API_KEY: ''
+        run: npm run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

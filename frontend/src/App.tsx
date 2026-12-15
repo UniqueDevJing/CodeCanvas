@@ -15,6 +15,7 @@ import type { RuntimeBannerState } from './components/RuntimeErrorBanner';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { activateVersion, buildShareUrl, deployProject, fetchProject } from './api/projects';
+import { demoModeReason, isDemoMode, subscribeDemoMode } from './api/demo';
 import { conversationReducer, createInitialState } from './hooks/conversationReducer';
 import { useAgentStream } from './hooks/useAgentStream';
 import { createId } from './utils/format';
@@ -85,6 +86,10 @@ export default function App() {
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const [previewFull, setPreviewFull] = useState(false);
   const [previewWidth, setPreviewWidth] = useState(readStoredPreviewWidth);
+  const [demoMode, setDemoMode] = useState(isDemoMode);
+
+  // API 不可用降级演示时（或 Pages 演示构建）亮横幅，明确标注本地 mock。
+  useEffect(() => subscribeDemoMode(() => setDemoMode(isDemoMode())), []);
 
   const stateRef = useRef(state);
   const toastSeqRef = useRef(0);
@@ -476,11 +481,21 @@ export default function App() {
         busy={deploying}
       />
 
+      {demoMode && (
+        <div className="demo-banner" role="status" data-testid="demo-banner">
+          <strong>演示模式</strong>
+          <span>
+            {demoModeReason()}：当前为浏览器本地 mock 数据，未连接真实后端/模型，生成与发布均为本地模拟，不会保存到服务器。
+          </span>
+        </div>
+      )}
+
       {banner && <RuntimeErrorBanner banner={banner} onClose={() => setBanner(null)} />}
 
       <DeployDialog
         open={deployOpen}
         url={shareUrl}
+        demo={demoMode}
         firstTime={deployFirstTime}
         onClose={() => setDeployOpen(false)}
       />
