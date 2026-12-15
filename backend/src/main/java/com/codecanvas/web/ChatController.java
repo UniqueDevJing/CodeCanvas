@@ -1,7 +1,9 @@
 package com.codecanvas.web;
 
 import com.codecanvas.agent.AgentOrchestrator;
+import com.codecanvas.agent.AgentRunRequest;
 import com.codecanvas.project.ProjectRunLock;
+import com.codecanvas.project.ProjectService;
 import com.codecanvas.web.dto.ChatRequestDto;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.concurrent.ExecutorService;
@@ -32,6 +34,8 @@ public class ChatController {
     private final ExecutorService agentExecutor;
     private final ObjectMapper objectMapper;
     private final ProjectRunLock runLock;
+    /** 项目归属鉴权（越权直接 403，不进 SSE） */
+    private final ProjectService projectService;
     /** 每日生成额度（成本护栏） */
     private final DailyQuota dailyQuota;
     /** C7：登录用户的独立配额与成本上限 */
@@ -39,12 +43,14 @@ public class ChatController {
 
     public ChatController(AgentOrchestrator orchestrator,
                           ProjectRunLock runLock,
+                          ProjectService projectService,
                           DailyQuota dailyQuota,
                           UserQuota userQuota,
                           @Qualifier("agentExecutor") ExecutorService agentExecutor,
                           ObjectMapper objectMapper) {
         this.orchestrator = orchestrator;
         this.runLock = runLock;
+        this.projectService = projectService;
         this.dailyQuota = dailyQuota;
         this.userQuota = userQuota;
         this.agentExecutor = agentExecutor;
@@ -54,6 +60,13 @@ public class ChatController {
     @PostMapping(value = "/stream", produces = "text/event-stream;charset=UTF-8")
     public SseEmitter stream(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
                              @RequestBody ChatRequestDto request) {
+        // 归属鉴权放在最前面：越权请求既不该扣额度，也不该占项目锁。
+        // 鉴权失败直接抛 403/404（HTTP 层），而不是先建 SSE 再在流里报错。
+        String ownerId = ProjectService.currentOwnerId();
+        AgentRunRequest agentRequest = request.toAgentRequest().withOwner(ownerId);
+        if (agentRequest.projectId() != null && !agentRequest.projectId().isBlank()) {
+            projectService.checkProjectAccess(ownerId, agentRequest.projectId());
+        }
         // 同一项目不允许并发生成：两个人格同时改写一个页面，结果不可解释也不可复现。
         // 存储层已能保证不丢版本，但产品语义上应当直接拒绝（409），让用户等前一次结束。
         // 先扣额度再占锁：额度是成本护栏，必须在真正开始生成前生效。
@@ -68,7 +81,7 @@ public class ChatController {
         if (userRejectReason != null) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, userRejectReason);
         }
-        if (!runLock.tryAcquire(request.projectId())) {
+        if (!runLock.tryAcquire(agentRequest.projectId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "该项目正在生成中，请等待当前生成结束（同一项目不支持并发生成）");
         }
@@ -87,7 +100,7 @@ public class ChatController {
         // 放到专用线程池执行：一次生成要多次调用模型并长时间阻塞等待，不能占用 Web 请求线程
         agentExecutor.submit(() -> {
             try {
-                orchestrator.run(request.toAgentRequest(), listener);
+                orchestrator.run(agentRequest, listener);
             } catch (AgentOrchestrator.CancelledException cancelled) {
                 // 用户已关闭页面：安静收尾，不推错误事件、不打错误日志
             } catch (Exception e) {
@@ -95,7 +108,7 @@ public class ChatController {
             } finally {
                 heartbeat.stop();
                 listener.done();
-                runLock.release(request.projectId());
+                runLock.release(agentRequest.projectId());
                 // 生成被取消（用户关页面）时退还额度：没有产出就不该占用当日次数
                 if (listener.isCancelled()) {
                     dailyQuota.refund();

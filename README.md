@@ -33,8 +33,12 @@ cd ../frontend
 npm ci && $env:VITE_API_KEY="dev-local-key"; npm run dev   # http://127.0.0.1:5173
 ```
 
-> **鉴权**：配置 `codecanvas.auth.users`（`用户名:密码:每日次数` 逗号分隔）后走会话登录；
-> 未配置时回退共享口令（前端 `VITE_API_KEY`），共享口令不再是唯一保护，两者均 fail-closed。
+> **鉴权**：配置 `codecanvas.auth.users`（`用户名:密码`，多个用英文逗号分隔；**没有"每日次数"这一段**，
+> 每日次数与成本上限由 `codecanvas.auth.user-daily-max` / `codecanvas.auth.user-cost-ceiling` 单独配置）
+> 后走会话登录；未配置时回退共享口令（前端 `VITE_API_KEY`），共享口令不再是唯一保护，两者均 fail-closed。
+>
+> **项目归属**：每个项目属于创建它的登录用户，列表/读取/改名/回滚/发布/迭代都按当前登录用户过滤
+> （越权 403，不存在 404）。共享口令模式没有身份，这些请求统一落在 `anonymous` 命名空间。
 
 ### 这个项目里真正花力气解决的问题
 
@@ -59,7 +63,8 @@ npm ci && $env:VITE_API_KEY="dev-local-key"; npm run dev   # http://127.0.0.1:51
 [![LangChain4j](https://img.shields.io/badge/LangChain4j-Agent%20Orchestration-4D6BFE)](https://langchain4j.dev)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**🚀 线上体验**：http://114.215.186.113/canvas/ （免密，每 IP 限流 10 次/分钟）
+**🚀 线上体验**：自行部署后访问 `http://<服务器地址>/canvas/`（默认带访问口令，每 IP 限流 10 次/分钟）。
+仓库里不再写死任何生产实例地址。
 
 ---
 
@@ -106,20 +111,21 @@ CodeCanvas 用一套确定性校验 + 自检修复闭环把这个问题兜住，
 | 能力 | 实现方式 | 量化 / 证据 |
 |---|---|---|
 | 一句话生成应用 | 需求澄清 → 任务规划 → 代码生成 → 质量校验 → 实时预览 | SSE 五阶段状态机，全链路真实执行 |
-| 自检修复闭环 | 静态校验 + 运行时探针 + 离线引擎重试，未通过自动修复（最多 3 轮） | 12 个需求复跑：首轮静态校验通过率 **100%**（48/48）；累计 15 次真实生成**误报 0** |
+| 自检修复闭环 | 静态校验 + 运行时探针 + 离线引擎重试，未通过自动修复（最多 3 轮） | 校验器回归用例（`HtmlValidatorTest` 等）全绿；误报修复前后的对照见「自检修复闭环」一节。**注：文中提到的"12 个需求复跑 48/48、误报 0"是一次性手工实测，仓库里没有可复现它的脚本或报告，不应作为可核对的指标引用** |
 | 执行级验证（真跑） | 无头浏览器加载页面、点主按钮、捕获运行时异常，结构化回注修复闭环（C1） | "能预览"升级为"跑得过验收"；无 Playwright 环境自动降级为仅静态校验 |
 | 验收断言自动生成 | 从 PRD 推导 3 条可静态判定的断言，未通过并入修复闭环——**完成与否由断言说了算**（C4） | 断言有效率 / 完成判据覆盖率随质检报告逐条可见；解析失败返回空集不阻断 |
 | 预算感知调度 | 每任务下发 成本/延迟/token 三元预算，规划期决定档位降级与修复封顶（C2） | 预算满足率 100%、超预算拒单可观测——TokenMeter 从事后计量升级为**准入控制** |
 | 执行轨迹 + 时间旅行 | 每轮运行事件级落盘（阶段/工具/token/延迟/校验），前端时间轴动画回放、双运行 diff（C3） | 每次运行可完整重演：排查"哪一步出了问题"从翻日志变成拖进度条 |
 | 真 ReAct 分支 | `strategy=react`：模型自主决定调用工具的顺序，maxSteps/预算/校验三重终止（C5） | 与固定流水线 A/B 对照（`docs/react-ab.md`）；产不出页面自动退回流水线兜底 |
-| 上下文工程 | 结构化 PRD + 相关文件选择 + token 预算裁剪 | 连续 8 轮迭代，第 8 轮上下文注入节省 **+85%**，成本不随对话轮数上涨 |
+| 上下文工程 | 结构化 PRD + 相关文件选择 + token 预算裁剪 | 注入量随轮次基本持平（实测曲线见「上下文工程」一节，**为手工实测、未纳入自动化测试**） |
 | 模型分级路由 | 按复杂度映射旗舰 / 标准 / 轻量三档，决策带可读理由 | 选型修正后单次任务成本 **降低 75%**（显式基准，可复算） |
-| 沙箱隔离 | 预览 iframe `sandbox="allow-scripts"` 不含 `allow-same-origin` + CSP `connect-src 'none'` | 防生成应用刷光平台模型额度 |
+| 沙箱隔离 | **预览** iframe `sandbox="allow-scripts"` 不含 `allow-same-origin`（opaque origin） | 预览里的生成脚本拿不到平台 DOM/Cookie/存储。**发布页（`/a/{key}`）与平台同源，只有 CSP、没有源隔离**——CSP 由应用自身下发（见「发布与分享」），真正的隔离需要独立域名 |
 | 多文件项目生成 | 规划优先：先出 ≤8 文件的 ProjectPlan，逐文件流式生成（入口最后），修改走 FileChangeSet 精确变更集，manifest 随版本落盘 | 支持 HTML 与 React 两种技术栈；规划/变更解析失败自动降级单文件流水线，不失败 |
-| 受限构建沙箱 | 每任务独立临时目录（路径逃逸拒绝）+ 依赖白名单（拒绝 file:/git:/http 直链逃逸）+ 敏感环境变量剥离 + 超时强杀（异步读流不阻塞 waitFor） | npm install/build 分阶段硬超时，输出限量；隔离级别诚实声明不做伪装 |
+| 受限构建沙箱 | 每任务独立临时目录（路径逃逸拒绝）+ 依赖白名单（拒绝 file:/git:/http 直链逃逸）+ 敏感环境变量剥离 + 超时强杀（异步读流不阻塞 waitFor） | 组件与测试齐备，但**没有生产调用方**——生成主链路目前不走受限构建 |
 | 运行时验证门禁 | 浏览器实跑结论三态：VERIFIED / NOT_VERIFIED / SKIPPED，写入质检报告 | 未验证**不伪装成通过**——报告如实展示"运行时验证未执行"及原因 |
 | 任务生命周期持久化 | 运行即落 RUNNING 快照，取消/失败显式终态；服务重启将遗留 RUNNING 改判 TERMINATED | 重启后**不留虚假成功**；取消退还用户配额 |
-| 用户鉴权与额度 | 会话登录（X-Session-Token）优先 + 共享口令兼容，fail-closed；每用户每日次数 + 成本双上限 | 共享口令不再是唯一保护；成本按毫元整数累计防浮点漂移 |
+| 用户鉴权与额度 | 会话登录（X-Session-Token）优先 + 共享口令兼容，fail-closed；每用户每日次数 + 成本双上限；登录限速 | 共享口令不再是唯一保护；成本按毫元整数累计防浮点漂移 |
+| 项目归属隔离 | 每个项目记录 `ownerId`，列表/读取/改名/回滚/发布/迭代统一走 `checkProjectAccess` | 用户 A 访问用户 B 的项目返回 403（`ProjectOwnershipIntegrationTest`）；存量项目启动时回填归属 |
 | 前端自动化回归 | vitest3 + RTL：conversationReducer 13 项 / SSE 解析 6 项（含中文多字节切分）/ useAgentStream 3 项；Playwright E2E 骨架显式启用 | 22 项前端测试全绿；取消、回滚、发布、切项目均有回归 |
 | 离线评测基线 | 100 个版本化生成/修改案例，0 模型调用一条命令复现 | 基线 100/100 通过；重构门禁通过率降幅 ≤2pp |
 | 高并发模型调用 | 虚拟线程线程池（JDK 21 自动切换，反射探测） | 对照实验：同批任务虚拟线程快 **18.5 倍** |
@@ -129,9 +135,10 @@ CodeCanvas 用一套确定性校验 + 自检修复闭环把这个问题兜住，
 
 ## 发布与分享
 
-点顶栏「发布」，后端生成一个 8 位部署密钥，弹出形如
-`http://<host>/canvas/a/wq69fdrp` 的链接——**任何人打开这个链接看到的就是应用本身**，
-没有平台外壳、不需要登录。这正是"做出来的东西能被别人看到"的那一步。
+点顶栏「发布」，后端生成一个 16 位部署密钥（`SecureRandom` + 冲突重试；改造前是 8 位 `java.util.Random`，
+序列可被预测），弹出形如 `http://<host>/canvas/a/wq69fdrp8x2km7n3a` 的链接——
+**任何人打开这个链接看到的就是应用本身**，没有平台外壳、不需要登录。
+这正是"做出来的东西能被别人看到"的那一步。
 
 三个刻意的设计：
 
@@ -140,9 +147,25 @@ CodeCanvas 用一套确定性校验 + 自检修复闭环把这个问题兜住，
 - **后端只返回密钥，不返回完整 URL**：后端并不知道自己被部署在哪个域名或子路径下，
   硬拼地址在换域名、加 HTTPS、改前缀时都会失效；由前端用当前访问地址推导出来才永远正确
 
-**给发布的应用套了一层 CSP**：`connect-src 'none'` 挡掉生成应用的 fetch/XHR。
-否则一个"手滑写坏的"应用可以循环调用平台的生成接口，把模型额度刷光。
-`default-src` 同时限制为本地与内联资源，与提示词里"不引用任何外部资源"的约束正好一致。
+### ⚠️ 发布页是同源的：CSP 只是纵深防御，不是隔离边界
+
+`GET /a/{key}` 返回的是**模型生成的 HTML，并且与平台同源**。这意味着生成页里的脚本理论上能读到
+平台同源下的东西（前端 bundle 里的 `VITE_API_KEY`、同源下的 localStorage 等）。
+因此必须说清楚两件事：
+
+1. **应用自身下发安全响应头**（`DeployController`，不依赖 nginx）：
+   `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:;
+   connect-src 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'self'`，
+   外加 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`。
+   它挡得住"生成应用把平台当成免费令牌池循环刷生成接口"和"被嵌到第三方页面里"，
+   **挡不住同源读取**——`connect-src 'self'` 恰恰允许它访问自身所在的源。
+2. **真正的隔离必须换独立域名承载**：把发布页挂到与平台不共享 Cookie/存储的域名
+   （例如 `*.app.example.com`，平台站点用另一个域），配合 `__Host-` 前缀且不写 `Domain` 的平台 Cookie，
+   浏览器才会把生成页当作跨站内容。此时 CSP 退化为纵深防御的第二道闸。
+
+> 改造前：应用自身**一个安全头都不下发**，README 声称的 CSP 只写在 `deploy/remote-setup.sh` 的 nginx
+> location 里——没有 nginx（或换网关）时就是同源裸奔的 XSS。现在响应头由应用直接给出，nginx 那份仍然保留
+> （两者同时存在时浏览器按交集执行）。
 
 ---
 
@@ -167,7 +190,7 @@ CODECANVAS_PROVIDER=openai
 CODECANVAS_OPENAI_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1   # 阿里云百炼
 CODECANVAS_OPENAI_KEY=sk-xxxxxx
 CODECANVAS_MODEL_FLAGSHIP=qwen3-coder-next
-CODECANVAS_MODEL_STANDARD=qwen3-coder-plus
+CODECANVAS_MODEL_STANDARD=qwen3-coder-next   # coder-plus 已被移出档位映射，见「模型怎么选的」
 CODECANVAS_MODEL_LIGHT=qwen3-coder-flash
 ```
 
@@ -191,20 +214,41 @@ npm run dev
 
 ## 部署
 
-线上地址：**http://114.215.186.113/canvas/**（直接可访问，未设访问口令）
+线上地址由部署者自行决定（仓库里不再写死任何生产 IP，也不建议把实例地址公开写在文档里——
+公开实例 + 无口令 = 任何人可调用生成接口烧模型额度）。
 
 ```bash
 cd deploy
-SSH_PASS='服务器密码' ./deploy.sh     # 首次：构建 → 上传 → 服务器端安装，并装上公钥
-./deploy.sh                           # 之后：免密部署
-ENABLE_AUTH=1 ./deploy.sh             # 需要访问口令时加这个开关
+# 首次：构建 → 上传 → 服务器端安装，并装上公钥
+SERVER_HOST=<服务器地址> SSH_USER=<登录用户> SSH_PASS='服务器密码' ./deploy.sh
+# 之后：免密部署
+SERVER_HOST=<服务器地址> SSH_USER=<登录用户> ./deploy.sh
+ENABLE_AUTH=0 ./deploy.sh             # 关闭访问口令（默认开启；仅内网调试时使用）
 RATE_LIMIT=off ./deploy.sh            # 关闭限流（默认开启）
 ```
+
+部署脚本的三条硬性前置条件（改造前全部被绕过）：
+
+1. **`SERVER_HOST` / `SSH_USER` 必须显式传入**：不再内置生产 IP，也不再默认 `root`。
+   非 root 用户需要免密 sudo（脚本用 `sudo -n`，没有免密会立刻失败而不是卡在密码提示）。
+2. **主机密钥必须在 `known_hosts` 里**：脚本移除了 `StrictHostKeyChecking=no` 与
+   `UserKnownHostsFile=/dev/null`——关闭主机密钥校验等于把整条部署链路（含上传的 `.env` 模型密钥）
+   交给中间人。缺密钥时脚本直接失败，先人工核对指纹再执行
+   `ssh-keyscan -H <host> >> ~/.ssh/known_hosts`。
+3. **访问口令默认开启**（`ENABLE_AUTH=1`）：口令经 **stdin** 传给远端脚本，不再拼进远端命令行
+   （命令行会出现在远端 `ps` 与审计日志里）。口令文件 `.deploy-credentials` 权限 600。
 
 | 文件 | 作用 |
 |------|------|
 | `deploy.sh` | 本地一键：构建前端 + 后端 fat jar → 上传 → 触发远程安装 |
-| `remote-setup.sh` | 服务器端幂等安装：JDK 21（装不上退回 17）→ systemd 服务 → nginx location → 限流 →（可选）访问口令 |
+| `remote-setup.sh` | 服务器端幂等安装：JDK 21（装不上退回 17）→ systemd 服务 → nginx location → 限流 → 访问口令（默认开启） |
+
+**发布页的域名隔离（必须做）**：把 `/a/{key}` 挂到与平台**不共享 Cookie/存储的独立域名**
+（例如 `*.app.example.com`，平台站点走另一个域），并给平台 Cookie 加 `__Host-` 前缀且不写 `Domain`。
+应用自身下发的 CSP 只是纵深防御，**不能替代域名隔离**（原因见「发布与分享」）。
+
+> 当前后端鉴权走 `X-Session-Token` / `X-API-Key` 请求头，**不使用 Cookie**，因此本次改动没有
+> Cookie 配置可加固；一旦将来改用 Cookie 承载会话，必须按上面的 `__Host-` 约定配置。
 
 **部署形态**：沿用服务器上已有的「一个 80 端口站点 + 多项目路径前缀」惯例，
 CodeCanvas 挂在 `/canvas/` 下，与 `/mira/`、`/jobagent/` 平级。**不新建站点、不动端口、不碰其他项目。**
@@ -222,8 +266,9 @@ CodeCanvas 挂在 `/canvas/` 下，与 `/mira/`、`/jobagent/` 平级。**不新
 `limit_req_zone` 只能写在 http 上下文，所以单独放在 `conf.d/codecanvas-ratelimit.conf`，
 location 里只做引用。实测：连发 14 次，6 次通过（突发额度）、8 次被拒。
 
-**访问口令默认关闭**，任何人可直接访问并消耗模型额度——这是刻意的取舍，方便演示和分享。
-要开启用 `ENABLE_AUTH=1 ./deploy.sh`。开启时有个必须注意的坑：
+**访问口令默认开启**（`ENABLE_AUTH=1`）：线上地址一旦公开，没有口令就等于把生成接口开放给任何人，
+模型额度会被刷光——改造前默认关闭，等于公开实例可被任意人调用。确需关闭（内网调试）用 `ENABLE_AUTH=0 ./deploy.sh`。
+开启时有个必须注意的坑：
 口令文件的属主**必须是 `root:www-data`**，只给 640 权限但属主是 root 时 nginx worker 读不到，
 表现是「不带口令返回 401 正常、带上正确口令反而 500」（实际踩过一次）。
 
@@ -356,6 +401,10 @@ HTML 骨架完整性、标签闭合顺序、script 内括号配平（会先剔�
 - 累计 15 次真实生成：**误报 0**；其中 1 次捕获到**真实缺陷**（缺少完整 `<html>` 结构），
   自检闭环自动修复成功
 
+> ⚠️ 上面三条是一次性手工实测的记录，**仓库里没有能复现它们的脚本、原始报告或日志**
+> （`evals/` 里的离线评测覆盖的是解析/规划/门禁判定，不是这组数字）。可核对的只有
+> `HtmlValidatorTest` 等回归用例——引用时请区分"当时的观测"与"CI 能验证的行为"。
+
 留下的是真实拦截，不是无意义的空转。
 
 ### 2. 上下文工程
@@ -374,6 +423,9 @@ HTML 骨架完整性、标签闭合顺序、script 内括号配平（会先剔�
 报一个好看的假数字，在面试官追问"第几轮开始省"的时候就崩了。
 
 **实测曲线**（同一项目连续 8 轮迭代，`qwen3-coder-next`）：
+
+> ⚠️ 下表是一次性手工实测留下的记录，`ContextAssembler` **没有对应的自动化测试**，
+> 仓库里也没有能复现这组数字的脚本或原始日志。把它当成"当时的观测"，不要当成可核对的指标引用。
 
 | 轮次 | 实际注入 | 全量注入估算 | 节省 |
 |---|---|---|---|
@@ -444,12 +496,21 @@ curl -s http://114.215.186.113/canvas/api/usage
 
 ### 5. 沙箱隔离
 
-预览 iframe 使用 `sandbox="allow-scripts"` 且**不给** `allow-same-origin`，
-浏览器按 opaque origin 处理，生成的脚本拿不到平台页面的 DOM、Cookie 和本地存储。
+**当前只有 iframe 隔离，容器沙箱没有实现。** 具体边界如下：
 
-**刻意没做的事**：没有引入容器。当前生成物是单文件页面、无需安装依赖、无需构建，
-iframe 隔离已经解决全部问题，上容器是过度设计。容器级隔离在 `DockerSandboxExecutor` 里预留了位置
-并在接口上如实标注为「未启用 + 启用条件」，等到需要装依赖、跑构建或对外开放执行陌生代码时再实现。
+- **预览**：iframe 使用 `sandbox="allow-scripts allow-modals"` 且**不给** `allow-same-origin`，
+  浏览器按 opaque origin 处理，生成的脚本拿不到平台页面的 DOM、Cookie 和本地存储。
+- **发布页（`/a/{key}`）**：与平台**同源**，只有应用下发的 CSP + `nosniff` + `no-referrer`，
+  没有源隔离——真正的隔离要靠独立域名（见「发布与分享」）。
+- **容器沙箱未实现**：`DockerSandboxExecutor.available()` 恒为 `false`，`prepare()` 直接抛
+  `UnsupportedOperationException`。它被保留在代码里只是为了让 `/api/config/sandbox` 能如实
+  报告"探测结论 + 为什么没用上"，**不提供任何隔离能力**。
+- **构建沙箱未接入主链路**：`sandbox/build/`（`BuildPolicy` / `DependencyPolicy` /
+  `SandboxWorkspace` / `BuildSandboxService`）目前只有测试引用，**没有任何生产调用方**——
+  也就是生成流程现在不会真的走受限构建。
+
+也就是说：把不可信代码关进容器的这一层**还不存在**。在平台对外开放执行完全陌生代码之前，
+这属于已知缺口而不是"已解决"。
 
 ### 6. 执行级验证与完成判据（C1 + C4）
 
@@ -572,10 +633,16 @@ curl -s "http://<host>/canvas/api/traces/diff?from=r1&to=r2"
 
 ### 其他
 
-- `GET /api/projects` — 项目列表
+以下项目接口都按**当前登录用户**过滤：项目不存在返回 404，存在但不属于当前用户返回 **403**。
+
+- `GET /api/projects` — 项目列表（只含自己的项目）
 - `GET /api/projects/{id}` — 项目详情（含文件、版本、预览 HTML）
+- `GET /api/projects/{id}/versions` — 版本列表
 - `POST /api/projects/{id}/versions/{versionId}/activate` — 版本回滚
 - `POST /api/projects/{id}/rename` — 重命名
+- `POST /api/projects/{id}/deploy` — 发布（幂等，返回部署密钥）
+- `POST /api/chat/stream` — 在已有项目上迭代时同样先过归属校验（403 不进 SSE、不扣额度）
+- `GET /api/gallery` / `GET /a/{key}` — **公开**（作品广场与发布页，刻意不鉴权）
 - `GET /api/config` — 平台自述：模型模式、沙箱级别、线程模型、存储位置
 - `GET /api/usage` — 成本台账：实际 / 反事实 / 差额 / 档位分布 / 所用单价 / 假设说明
 - `GET /api/traces` / `GET /api/traces/{runId}` — 执行轨迹列表 / 单次运行完整事件（C3 时间旅行）
@@ -603,9 +670,9 @@ backend/src/main/java/com/codecanvas/
 ├── project/            项目、版本快照、仓储
 │   └── model/          ProjectPlan · FileChangeSet · ProjectManifest 等多文件模型
 ├── sandbox/            沙箱
-│   ├── IframeSandboxExecutor     预览 iframe 隔离（已启用）
-│   ├── DockerSandboxExecutor     容器隔离（预留）
-│   └── build/                    受限构建：BuildPolicy · DependencyPolicy · SandboxWorkspace · BuildSandboxService
+│   ├── IframeSandboxExecutor     预览 iframe 隔离（唯一已启用的后端）
+│   ├── DockerSandboxExecutor     容器隔离（**未实现**：available() 恒 false，prepare() 抛异常）
+│   └── build/                    受限构建（**无生产调用方**，仅测试引用）
 ├── security/           SessionAuthInterceptor（会话鉴权）· UserAuthService · ApiKeyInterceptor
 ├── acceptance/         验收断言：从 PRD 生成 3 条完成判据 + 静态求值器
 ├── llm/                模型层
@@ -639,18 +706,21 @@ frontend/src/
 ## 测试
 
 ```bash
-cd backend && mvn test          # 47 个测试类，270 用例（含 100 案例离线评测）
+cd backend && mvn test          # 282 用例（含 100 案例离线评测），1 个按环境跳过
 cd frontend && npm test         # vitest：22 项回归（reducer / SSE / useAgentStream）
 cd frontend && npm run test:e2e # Playwright（需 CODECANVAS_E2E=1 显式启用）
 ```
 
-后端 270 用例覆盖的重点行为（精选）：
+后端用例覆盖的重点行为（精选）：
 
 | 测试 | 钉住的行为 |
 |------|-----------|
 | `HtmlValidatorTest` | 能查出未闭合标签、脚本括号错配、围栏与占位残留；**不误报**字符串、注释、**正则字面量**与**嵌套模板字符串**里的括号 |
 | `ModelRouterTest` | 首轮生成走旗舰、局部微调走轻量、常规增改走标准；降级链收敛不循环 |
 | `AgentOrchestrationTest` | 生成坏代码时自检闭环自动修复并恢复；沙箱拒存储时自动降级；跨轮版本累积；重建意图识别 |
+| `ProjectOwnershipIntegrationTest` | 用户 A 读不到/改不了用户 B 的项目（403）、列表只含自己的、越权生成被拒、发布页带 CSP/nosniff/no-referrer |
+| `FileSystemProjectRepositoryTest` | 原子写无 `.tmp` 残留、重启可恢复、**没有 ownerId 的历史 JSON 能读入并回填归属** |
+| `LoginRateLimiterTest` | 登录失败超阈值被拒、成功清零、IP 维度挡用户名遍历 |
 | `DependencyPolicyTest` | 依赖白名单：正常 semver 放行，`file:`/`git:`/http 直链/本地路径等逃逸向量全部拒绝 |
 | `BuildSandboxServiceTest` | 超时硬杀子进程（异步读流不阻塞 waitFor）、路径逃逸拒绝、磁盘配额 |
 | `RunTraceStoreTest` | 服务重启后遗留 RUNNING 任务改判 TERMINATED，不留虚假成功 |
@@ -705,11 +775,17 @@ $JAVA_HOME/bin/java backend/tools/VirtualThreadBench.java 400 60   # 400 个任�
 ## 已知边界
 
 - 多文件项目模板目前只覆盖 **HTML 与 React（Vite）** 两种技术栈，暂不扩展 Vue 或后端生成
-- 构建沙箱为**单机受限进程**方案（路径/网络白名单/资源/超时/输出限量），容器级隔离
-  （Docker `--network none`）是升级路径；隔离级别在配置中诚实声明，不做伪装
-- 运行时验证依赖无头浏览器环境，未安装时如实报告 SKIPPED 并给出原因（不伪装通过）
+- **当前只有 iframe 隔离，容器沙箱未实现**（`DockerSandboxExecutor.available()` 恒 false、
+  `prepare()` 抛异常）；`sandbox/build/` 受限构建组件**没有生产调用方**，只有测试引用
+- **发布页与平台同源**，只靠 CSP 纵深防御；真正的隔离需要独立域名承载（见「发布与分享」）
+- 运行时验证依赖无头浏览器环境，未安装时如实报告 SKIPPED 并给出原因（不伪装通过）；
+  验证期间已拦截全部网络请求（只放行 `data:`/`blob:`/`about:`），生成页无法借验证器发 SSRF
+- 运行时验证**不校验归属**：`GET /api/traces*` 按 runId 暴露运行轨迹（含用户需求原文），
+  尚未按项目归属过滤——多用户部署前应补上（本次未做，属已知缺口）
 - 数据存在本地 `codecanvas-data/`；用户身份与配额已在应用层落地（C7），但会话与
   任务存储仍是单机文件，多实例部署需要外置存储
+- 存量（升级前）项目在启动时统一回填归属到 `anonymous`（共享口令命名空间），
+  可用 `codecanvas.auth.legacy-owner` 指定归属账号；回填前创建的项目不会被划给任何登录用户
 - 版本快照按全文存储，文件多时应改为增量 diff
 - 版本卡片上的"自检修复 N 次"统计的是**静态校验**触发的重试次数；
   运行时错误触发的修复走的是另一条路径，目前没有单独计数（界面文案上容易混淆，待补）

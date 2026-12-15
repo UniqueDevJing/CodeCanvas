@@ -38,7 +38,7 @@ class ProjectVersionCollisionTest {
         return new Project(base.id(), base.name(), base.prompt(), base.prd(), base.createdAt(),
                 Instant.now(), base.files(), versions,
                 versions.isEmpty() ? null : versions.get(versions.size() - 1).id(),
-                base.deployKey(), base.deployedAt());
+                base.deployKey(), base.deployedAt(), base.ownerId());
     }
 
     @Test

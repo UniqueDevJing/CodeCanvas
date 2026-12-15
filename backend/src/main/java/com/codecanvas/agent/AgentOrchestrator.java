@@ -113,13 +113,14 @@ public class AgentOrchestrator {
         }
 
         // ============ 会话 ============
+        // 归属鉴权：新建项目盖上当前归属者；迭代已有项目必须先过归属校验（越权 403）。
         Project project;
         boolean created = false;
         if (request.projectId() == null || request.projectId().isBlank()) {
-            project = projectService.create(safe(request.message()));
+            project = projectService.create(safe(request.message()), request.ownerId());
             created = true;
         } else {
-            project = projectService.require(request.projectId());
+            project = projectService.requireOwned(request.projectId(), request.ownerId());
         }
         listener.onSession(project.id(), created);
 

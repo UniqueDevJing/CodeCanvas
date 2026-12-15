@@ -15,7 +15,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 项目与版本管理。 */
+/**
+ * 项目与版本管理。
+ *
+ * <p><b>归属鉴权</b>：本控制器的每一条路径都按当前登录用户过滤，鉴权统一走
+ * {@link ProjectService#checkProjectAccess(String, String)}（不存在 404 / 非本人 403）。
+ * 禁止在这里直接调用无鉴权的 {@code find}/{@code require}。
+ */
 @RestController
 @RequestMapping("/api/projects")
 public class ProjectController {
@@ -30,7 +36,8 @@ public class ProjectController {
 
     @GetMapping
     public ProjectDtos.ProjectList list() {
-        List<ProjectDtos.ProjectSummary> items = projectService.list().stream()
+        List<ProjectDtos.ProjectSummary> items = projectService.listOwned(ProjectService.currentOwnerId())
+                .stream()
                 .map(ProjectDtos.ProjectSummary::of)
                 .toList();
         return new ProjectDtos.ProjectList(items);
@@ -38,21 +45,16 @@ public class ProjectController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ProjectDtos.ProjectDetail> detail(@PathVariable String id) {
-        return projectService.find(id)
-                .map(this::toDetail)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+        Project project = projectService.checkProjectAccess(ProjectService.currentOwnerId(), id);
+        return ResponseEntity.ok(toDetail(project));
     }
 
     /** 版本回滚。 */
     @PostMapping("/{id}/versions/{versionId}/activate")
     public ResponseEntity<ProjectDtos.ProjectDetail> activate(@PathVariable String id,
                                                               @PathVariable String versionId) {
-        return projectService.find(id)
-                .map(project -> projectService.activate(id, versionId))
-                .map(this::toDetail)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+        Project project = projectService.activate(id, versionId, ProjectService.currentOwnerId());
+        return ResponseEntity.ok(toDetail(project));
     }
 
     @PostMapping("/{id}/rename")
@@ -61,11 +63,8 @@ public class ProjectController {
         if (request == null || request.name() == null || request.name().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
-        return projectService.find(id)
-                .map(project -> projectService.rename(id, request.name().trim()))
-                .map(this::toDetail)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+        Project project = projectService.rename(id, request.name().trim(), ProjectService.currentOwnerId());
+        return ResponseEntity.ok(toDetail(project));
     }
 
     private ProjectDtos.ProjectDetail toDetail(Project project) {
@@ -98,13 +97,10 @@ public class ProjectController {
 
     @GetMapping("/{id}/versions")
     public ResponseEntity<List<ProjectDtos.VersionItem>> versions(@PathVariable String id) {
-        return projectService.find(id)
-                .map(project -> {
-                    List<VersionSnapshot> snapshots = project.versions() == null ? List.of() : project.versions();
-                    return ResponseEntity.ok(snapshots.stream()
-                            .map(snapshot -> ProjectDtos.VersionItem.of(snapshot, project.currentVersionId()))
-                            .toList());
-                })
-                .orElseGet(() -> ResponseEntity.notFound().build());
+        Project project = projectService.checkProjectAccess(ProjectService.currentOwnerId(), id);
+        List<VersionSnapshot> snapshots = project.versions() == null ? List.of() : project.versions();
+        return ResponseEntity.ok(snapshots.stream()
+                .map(snapshot -> ProjectDtos.VersionItem.of(snapshot, project.currentVersionId()))
+                .toList());
     }
 }
