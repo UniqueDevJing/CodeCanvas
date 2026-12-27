@@ -39,6 +39,57 @@ public class ContextAssembler {
     public record ContextReport(int injectedTokens, int rawTokens, int savedTokens, int savedPercent) {
     }
 
+    /** Repo Map 选择结果：全文注入的文件 + 未入选文件的精简依赖签名骨架。 */
+    public record RepoMapSelection(List<ProjectFile> files,
+                                   int injectedTokens,
+                                   String repoMapSkeleton,
+                                   String truncationNote) {
+    }
+
+    /**
+     * Aider 式依赖图 + Personalized PageRank 选文件：
+     * 优先注入与需求相关且被频繁引用的公共模块，其余文件压缩为精简签名骨架。
+     */
+    public RepoMapSelection selectWithRepoMap(List<ProjectFile> files, String requirement, int budget) {
+        if (files == null || files.isEmpty()) {
+            return new RepoMapSelection(List.of(), 0, "", "");
+        }
+        Set<String> probes = shingles(requirement);
+        Set<String> seeds = new LinkedHashSet<>();
+        for (int i = 0; i < files.size(); i++) {
+            ProjectFile f = files.get(i);
+            if (i == 0 || relevance(f, probes) > 0) {
+                seeds.add(FileDependencyGraph.normalizePath(f.path()));
+            }
+        }
+        FileDependencyGraph graph = FileDependencyGraph.build(files);
+        java.util.Map<String, Double> ranks = graph.rank(seeds);
+
+        List<ProjectFile> ordered = new ArrayList<>(files);
+        ordered.sort(Comparator.comparingDouble(
+                (ProjectFile f) -> ranks.getOrDefault(FileDependencyGraph.normalizePath(f.path()), 0.0))
+                .reversed());
+
+        List<ProjectFile> picked = new ArrayList<>();
+        Set<String> pickedPaths = new LinkedHashSet<>();
+        int used = 0;
+        for (ProjectFile file : ordered) {
+            int cost = TokenEstimator.estimate(file.content());
+            if (!picked.isEmpty() && used + cost > budget) {
+                continue;
+            }
+            picked.add(file);
+            pickedPaths.add(FileDependencyGraph.normalizePath(file.path()));
+            used += cost;
+        }
+        String skeleton = graph.renderSkeletonMap(pickedPaths, ranks);
+        int skeletonCost = skeleton.isEmpty() ? 0 : TokenEstimator.estimate(skeleton);
+        String note = skeleton.isEmpty()
+                ? ""
+                : "【Repo Map 精简骨架】以下未全文注入文件仅列导出符号与依赖：\n" + skeleton + "\n";
+        return new RepoMapSelection(picked, used + skeletonCost, skeleton, note);
+    }
+
     public Selection select(List<ProjectFile> files, String requirement) {
         return select(files, requirement, DEFAULT_BUDGET);
     }
